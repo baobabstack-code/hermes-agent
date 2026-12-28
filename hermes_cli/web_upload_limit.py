@@ -25,8 +25,11 @@ CHAT_IMAGE_BODY_MAX_BYTES = 4 * -(-CHAT_IMAGE_MAX_BYTES // 3) + 64 * 1024
 CHAT_MEDIA_MAX_BYTES = 64 * 1024 * 1024
 CHAT_MEDIA_BODY_MAX_BYTES = 4 * -(-CHAT_MEDIA_MAX_BYTES // 3) + 64 * 1024
 
+CHAT_CHUNK_BODY_MAX_BYTES = 16 * 1024 * 1024 + 64 * 1024
+
 _BODY_MAX_BYTES = {
     "/api/chat/file-upload": CHAT_FILE_BODY_MAX_BYTES,
+    "/api/chat/file-upload/chunk": CHAT_CHUNK_BODY_MAX_BYTES,
     "/api/chat/image-upload": CHAT_IMAGE_BODY_MAX_BYTES,
     "/api/chat/media-upload": CHAT_MEDIA_BODY_MAX_BYTES,
 }

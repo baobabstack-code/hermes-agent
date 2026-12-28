@@ -156,13 +156,102 @@ async function stageBrowserMedia(
   return payload.path
 }
 
+const CHUNKED_UPLOAD_THRESHOLD_BYTES = 8 * 1024 * 1024
+const CHUNK_SIZE_BYTES = 8 * 1024 * 1024
+const CHUNK_MAX_RETRIES = 3
+
+async function stageChunkedBrowserFile(
+  bootstrap: BrowserBootstrap,
+  file: File,
+  profile: null | string,
+  onStaged: OnStaged
+): Promise<string> {
+  const filename = file.name || 'attachment'
+
+  const initRes = await browserFetch(bootstrap, {
+    body: JSON.stringify({ filename, profile, size: file.size }),
+    headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+    path: '/api/chat/file-upload/init',
+    profile,
+    timeoutMs: 30_000
+  })
+  const initPayload = stageResponse(initRes.text) as StageResponse & { upload_id?: string }
+
+  if (!initRes.response.ok || !initPayload.upload_id) {
+    throw new Error(uploadFailure(initRes.response.status, initPayload.detail))
+  }
+
+  const uploadId = initPayload.upload_id
+
+  for (let offset = 0; offset < file.size; offset += CHUNK_SIZE_BYTES) {
+    const slice = file.slice(offset, Math.min(offset + CHUNK_SIZE_BYTES, file.size))
+    let lastError: unknown = null
+
+    for (let attempt = 0; attempt < CHUNK_MAX_RETRIES; attempt += 1) {
+      try {
+        const form = new FormData()
+        form.append('upload_id', uploadId)
+        form.append('offset', String(offset))
+        if (profile) {form.append('profile', profile)}
+        form.append('chunk', slice, filename)
+
+        const chunkRes = await browserFetch(bootstrap, {
+          body: form,
+          method: 'POST',
+          path: '/api/chat/file-upload/chunk',
+          profile,
+          timeoutMs: 120_000
+        })
+
+        if (chunkRes.response.ok) {
+          lastError = null
+          break
+        }
+        const chunkPayload = stageResponse(chunkRes.text)
+        lastError = new Error(uploadFailure(chunkRes.response.status, chunkPayload.detail))
+        if (chunkRes.response.status < 500 && chunkRes.response.status !== 408) {
+          break
+        }
+      } catch (err) {
+        lastError = err
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
+    }
+
+    if (lastError) {
+      throw lastError
+    }
+  }
+
+  const doneRes = await browserFetch(bootstrap, {
+    body: JSON.stringify({ filename, profile, upload_id: uploadId }),
+    headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+    path: '/api/chat/file-upload/complete',
+    profile,
+    timeoutMs: 60_000
+  })
+  const donePayload = stageResponse(doneRes.text)
+
+  if (!doneRes.response.ok || !donePayload.path) {
+    throw new Error(uploadFailure(doneRes.response.status, donePayload.detail))
+  }
+
+  onStaged(donePayload.path, filename, donePayload.staged_upload)
+
+  return donePayload.path
+}
+
 async function stageBrowserFile(
   bootstrap: BrowserBootstrap,
   file: File,
   profile: null | string,
   onStaged: OnStaged
 ): Promise<string> {
-  if (droppedMediaKind(file, file.name) && file.size <= BROWSER_MEDIA_INLINE_MAX_BYTES) {
+  // Small audio/video clips (<= 8 MiB, e.g. voice notes) use inline media-upload;
+  // larger videos stream in 8 MiB chunks so mobile 4G+ never hits proxy 504 timeouts.
+  if (droppedMediaKind(file, file.name) && file.size <= Math.min(BROWSER_MEDIA_INLINE_MAX_BYTES, CHUNKED_UPLOAD_THRESHOLD_BYTES)) {
     return stageBrowserMedia(bootstrap, file, profile, onStaged)
   }
 
@@ -176,6 +265,10 @@ async function stageBrowserFile(
     )
   }
 
+  if (file.size > CHUNKED_UPLOAD_THRESHOLD_BYTES) {
+    return stageChunkedBrowserFile(bootstrap, file, profile, onStaged)
+  }
+
   const form = new FormData()
   form.append('file', file, file.name || 'attachment')
 
@@ -184,7 +277,7 @@ async function stageBrowserFile(
     method: 'POST',
     path: '/api/chat/file-upload',
     profile,
-    timeoutMs: 30 * 60_000
+    timeoutMs: 120_000
   })
 
   const payload = stageResponse(text)
