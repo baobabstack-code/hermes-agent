@@ -7,10 +7,13 @@ import { notify, readableError } from '@/store/notifications'
 
 const STAGED_UPLOAD_CACHE_LIMIT = 256
 
-/** The largest file the browser stages on the host, and the largest image it can send: sending reads
- *  a staged image back through /api/fs/read-data-url. Mirrors WEBAPP_ATTACHMENT_MAX_BYTES
- *  (hermes_constants.py), the cap on both. */
-export const BROWSER_UPLOAD_MAX_BYTES = 16 * 1024 * 1024
+/** The largest file the browser stages on the host via streaming multipart upload (/api/chat/file-upload).
+ *  Mirrors WEBAPP_ATTACHMENT_MAX_BYTES (hermes_constants.py). */
+export const BROWSER_UPLOAD_MAX_BYTES = 3 * 1024 * 1024 * 1024
+
+/** Media clips up to 64 MiB use /api/chat/media-upload for inline transcription/preview; larger
+ *  video/audio files stream through /api/chat/file-upload so the browser never base64-encodes gigabytes. */
+const BROWSER_MEDIA_INLINE_MAX_BYTES = 64 * 1024 * 1024
 
 const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.bmp': 'image/bmp',
@@ -159,7 +162,7 @@ async function stageBrowserFile(
   profile: null | string,
   onStaged: OnStaged
 ): Promise<string> {
-  if (droppedMediaKind(file, file.name)) {
+  if (droppedMediaKind(file, file.name) && file.size <= BROWSER_MEDIA_INLINE_MAX_BYTES) {
     return stageBrowserMedia(bootstrap, file, profile, onStaged)
   }
 
@@ -167,8 +170,9 @@ async function stageBrowserFile(
   // The reason leaves out the name, which a drop warning adds: a long name would push the reason
   // past readableError's length cap and lose the limit.
   if (file.size > BROWSER_UPLOAD_MAX_BYTES) {
+    const capGiB = (BROWSER_UPLOAD_MAX_BYTES / (1024 * 1024 * 1024)).toFixed(0)
     throw new Error(
-      `The file is larger than ${BROWSER_UPLOAD_MAX_BYTES / (1024 * 1024)} MiB, the largest file the browser can attach.`
+      `The file is larger than ${capGiB} GiB, the largest file the browser can attach.`
     )
   }
 
@@ -179,7 +183,8 @@ async function stageBrowserFile(
     body: form,
     method: 'POST',
     path: '/api/chat/file-upload',
-    profile
+    profile,
+    timeoutMs: 30 * 60_000
   })
 
   const payload = stageResponse(text)

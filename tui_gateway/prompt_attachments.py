@@ -347,7 +347,12 @@ def _stage_session_file_attachment(
             if max_bytes is None:
                 source_handle = resolved.open("rb")
             else:
-                payload = _read_attachment_bytes(resolved, max_bytes)
+                source_handle = resolved.open("rb")
+                source_size = os.fstat(source_handle.fileno()).st_size
+                if source_size > max_bytes:
+                    source_handle.close()
+                    source_handle = None
+                    raise ValueError(_too_large("attachment", source_size, max_bytes))
             filename = resolved.name
         except PermissionError as exc:
             if not data_url:
@@ -382,8 +387,12 @@ def _stage_session_file_attachment(
         try:
             with upload:
                 if source_handle is not None:
-                    import shutil as _shutil
-                    _shutil.copyfileobj(source_handle, upload, 1024 * 1024)
+                    copied = 0
+                    while chunk := source_handle.read(1024 * 1024):
+                        copied += len(chunk)
+                        if max_bytes is not None and copied > max_bytes:
+                            raise ValueError(_too_large("attachment", copied, max_bytes))
+                        upload.write(chunk)
                 elif payload is not None:
                     upload.write(payload)
         except Exception:
