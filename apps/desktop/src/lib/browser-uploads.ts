@@ -156,9 +156,9 @@ async function stageBrowserMedia(
   return payload.path
 }
 
-const CHUNKED_UPLOAD_THRESHOLD_BYTES = 8 * 1024 * 1024
-const CHUNK_SIZE_BYTES = 8 * 1024 * 1024
-const CHUNK_MAX_RETRIES = 3
+const CHUNKED_UPLOAD_THRESHOLD_BYTES = 2 * 1024 * 1024
+const CHUNK_SIZE_BYTES = 1536 * 1024
+const CHUNK_MAX_RETRIES = 5
 
 async function stageChunkedBrowserFile(
   bootstrap: BrowserBootstrap,
